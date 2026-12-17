@@ -1,3 +1,5 @@
+<!-- Ideato da Gabriele Villani-->
+
 <!DOCTYPE html>
 <html lang="it">
 <head>
@@ -265,6 +267,7 @@ function render(){
 }
 
 /* ---------- Eventi ---------- */
+  
 $("list").addEventListener("change", e=>{
   const id=+e.target.dataset.id; if(!id) return;
   S.done = e.target.checked ? [...new Set([...S.done,id])] : S.done.filter(x=>x!==id);
@@ -322,3 +325,5 @@ load(); applyTheme(); render();
 </script>
 </body>
 </html>
+
+<!-- Ideato da Gabriele Villani-->
