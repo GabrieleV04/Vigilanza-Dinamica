@@ -1,5 +1,3 @@
-<!-- Ideato da Gabriele Villani-->
-
 <!DOCTYPE html>
 <html lang="it">
 <head>
@@ -94,14 +92,6 @@ ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 
 <section class="card">
   <h2>Percorso su Google Maps</h2>
-  <div class="sw">
-    <label for="addrSw">Usa gli indirizzi invece delle coordinate<br><span class="ad">Più preciso se una coordinata fosse imprecisa</span></label>
-    <input type="checkbox" id="addrSw">
-  </div>
-  <div class="sw">
-    <label for="altSw">Formato link alternativo (tutte le tappe nel percorso)<br><span class="ad">Da provare se l’app mostra una sola tappa</span></label>
-    <input type="checkbox" id="altSw">
-  </div>
   <div id="routes"></div>
 </section>
 
@@ -150,7 +140,7 @@ let S = {done:[], origin:{type:"point", id:0}, gps:null, custom:null, useAddr:tr
 function load(){
   try{ const r = JSON.parse(localStorage.getItem(KEY)); if(r && typeof r==="object") S = Object.assign(S, r); }catch(e){}
   if(!Array.isArray(S.done)) S.done = [];
-  if(!S.v2){ S.v2=1; S.useAddr=true; S.altFmt=true; }
+  S.useAddr=true; S.altFmt=true;
 }
 function save(){ try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){} }
 
@@ -176,7 +166,7 @@ function originInfo(){
   return {c:p.c, label:p.n};
 }
 const addrOf = p => p.a.replace(/\s*\(.*?\)/g,"").replace(/,?\s*Padova\s*$/i,"")+", "+(p.z?p.z+" ":"")+"Padova PD";
-const refOf = p => S.useAddr ? addrOf(p) : p.c[0]+","+p.c[1];
+const refOf = p => addrOf(p);
 
 /* ---------- Ordinamento (vicino -> lontano, catena) ---------- */
 function orderRemaining(){
@@ -202,7 +192,7 @@ function mapsUrl(origin, stops){
   return u+"&travelmode=driving";
 }
 function buildLegs(order){
-  const legs=[]; let origin = originInfo().c[0]+","+originInfo().c[1];
+  const legs=[], o=S.origin; let origin = o.type==="point" ? addrOf(byId(o.id)||BASE) : originInfo().c[0]+","+originInfo().c[1];
   for(let i=0;i<order.length;i+=MAX_DEST){
     const chunk = order.slice(i,i+MAX_DEST);
     legs.push({stops:chunk, url:mapsUrl(origin,chunk)});
@@ -239,7 +229,7 @@ function render(){
   $("customWrap").hidden = !(o.type==="custom" || sel.value==="custom");
   const oi=originInfo();
   $("originStatus").className="status"; $("originStatus").textContent="Partenza: "+oi.label;
-  $("addrSw").checked = !!S.useAddr; $("altSw").checked = !!S.altFmt;
+
 
   // lista
   const order = orderRemaining();
@@ -267,7 +257,6 @@ function render(){
 }
 
 /* ---------- Eventi ---------- */
-  
 $("list").addEventListener("change", e=>{
   const id=+e.target.dataset.id; if(!id) return;
   S.done = e.target.checked ? [...new Set([...S.done,id])] : S.done.filter(x=>x!==id);
@@ -304,8 +293,6 @@ $("gpsBtn").addEventListener("click", ()=>{
       : err.code===3 ? "Tempo scaduto. Riprova o scegli un punto manuale." : "Posizione non disponibile. Scegli un punto manuale.";
   }, {enableHighAccuracy:true, timeout:15000, maximumAge:10000});
 });
-$("addrSw").addEventListener("change", e=>{ S.useAddr=e.target.checked; save(); render(); });
-$("altSw").addEventListener("change", e=>{ S.altFmt=e.target.checked; save(); render(); });
 $("resetBtn").addEventListener("click", ()=>{
   if(confirm("Azzerare tutti i punti spuntati e iniziare un nuovo giro?")){ S.done=[]; save(); render(); toast("Giro azzerato"); window.scrollTo({top:0,behavior:"smooth"}); }
 });
@@ -325,5 +312,3 @@ load(); applyTheme(); render();
 </script>
 </body>
 </html>
-
-<!-- Ideato da Gabriele Villani-->
