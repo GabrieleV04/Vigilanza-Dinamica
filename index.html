@@ -56,6 +56,14 @@ ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .leg{border:1px solid var(--line);border-radius:12px;padding:10px;display:grid;gap:8px;margin-top:10px}
 .leg small{color:var(--mute);display:block}
 .empty{text-align:center;color:var(--ok);font-weight:700;padding:10px}
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.55);display:grid;place-items:center;padding:14px;z-index:20}
+.ov[hidden]{display:none}
+.dlg{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;max-width:560px;width:100%;max-height:88vh;display:flex;flex-direction:column;gap:12px}
+.tw{overflow:auto;border:1px solid var(--line);border-radius:10px}
+table{width:100%;border-collapse:collapse;font-size:.88rem}
+th,td{text-align:left;padding:8px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mute);position:sticky;top:0;background:var(--card)}
+td.t{white-space:nowrap;font-variant-numeric:tabular-nums}
 .toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translate(-50%,30px);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:99px;opacity:0;pointer-events:none;transition:.25s;font-weight:600;z-index:9;max-width:90vw}
 .toast.on{opacity:1;transform:translate(-50%,0)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -106,6 +114,13 @@ ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
   <button class="btn danger" id="resetBtn" type="button">↺ Reset tutto</button>
 </section>
 </main>
+<div class="ov" id="ov" hidden>
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dt">
+    <h2 id="dt" style="margin:0">Giro completato 🎉</h2>
+    <div class="tw"><table id="tb"></table></div>
+    <div class="stack"><button class="btn" id="cpSum" type="button">📋 Copia riepilogo</button><button class="btn pri" id="clSum" type="button">Chiudi</button></div>
+  </div>
+</div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
@@ -138,11 +153,12 @@ const KEY = "giroPadova.v1";
 
 /* ---------- Stato ---------- */
 const $ = id => document.getElementById(id);
-let S = {done:[], origin:{type:"point", id:0}, gps:null, custom:null, useAddr:true, altFmt:true, theme:null};
+let S = {done:[], times:{}, origin:{type:"point", id:0}, gps:null, custom:null, useAddr:true, altFmt:true, theme:null};
 
 function load(){
   try{ const r = JSON.parse(localStorage.getItem(KEY)); if(r && typeof r==="object") S = Object.assign(S, r); }catch(e){}
   if(!Array.isArray(S.done)) S.done = [];
+  if(!S.times || typeof S.times!=="object") S.times = {};
   S.useAddr=true; S.altFmt=true;
 }
 function save(){ try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){} }
@@ -214,6 +230,16 @@ async function copy(text){
   return true;
 }
 
+/* ---------- Riepilogo ---------- */
+function fmt(t){ return t ? new Date(t).toLocaleString("it-IT",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"}) : "—"; }
+const sumRows = () => POINTS.filter(p=>isDone(p.id)).sort((a,b)=>(S.times[a.id]||0)-(S.times[b.id]||0));
+function showSummary(){
+  $("tb").innerHTML = "<thead><tr><th>#</th><th>Tappa</th><th>Confermata</th></tr></thead><tbody>"+
+    sumRows().map((p,i)=>"<tr><td>"+(i+1)+"</td><td>"+esc(p.n)+'</td><td class="t">'+fmt(S.times[p.id])+"</td></tr>").join("")+"</tbody>";
+  $("ov").hidden = false; $("clSum").focus();
+}
+const closeSummary = () => { $("ov").hidden = true; };
+
 /* ---------- Render ---------- */
 function render(){
   const total=POINTS.length, n=POINTS.filter(p=>isDone(p.id)).length, pct=Math.round(n/total*100);
@@ -248,7 +274,7 @@ function render(){
 
   // tratte
   const R=$("routes");
-  if(!order.length){ R.innerHTML='<div class="empty">Giro completato 🎉<br><span class="ad">Usa “Reset tutto” per iniziare un nuovo giro.</span></div>'; return; }
+  if(!order.length){ R.innerHTML='<div class="empty">Giro completato 🎉<br><span class="ad">Usa “Reset tutto” per iniziare un nuovo giro.</span><br><button class="btn" type="button" data-sum="1" style="margin-top:10px">📊 Vedi riepilogo orari</button></div>'; return; }
   const legs=buildLegs(order);
   R.innerHTML = '<p class="sub" style="margin:10px 0 0">'+order.length+" tappe rimaste, ordinate dalla più vicina alla più lontana.</p>"+
     legs.map((l,i)=>{
@@ -263,10 +289,14 @@ function render(){
 /* ---------- Eventi ---------- */
 $("list").addEventListener("change", e=>{
   const id=+e.target.dataset.id; if(!id) return;
-  S.done = e.target.checked ? [...new Set([...S.done,id])] : S.done.filter(x=>x!==id);
+  const on=e.target.checked;
+  if(on){ S.done=[...new Set([...S.done,id])]; S.times[id]=Date.now(); }
+  else { S.done=S.done.filter(x=>x!==id); delete S.times[id]; }
   save(); render();
+  if(on && POINTS.every(p=>isDone(p.id))) showSummary();
 });
 $("routes").addEventListener("click", async e=>{
+  if(e.target.closest("[data-sum]")){ showSummary(); return; }
   const b=e.target.closest("[data-copy]"); if(!b) return;
   const ok=await copy($("routes")._legs[+b.dataset.copy].url);
   toast(ok?"Link copiato":"Copia non riuscita");
@@ -298,7 +328,15 @@ $("gpsBtn").addEventListener("click", ()=>{
   }, {enableHighAccuracy:true, timeout:15000, maximumAge:10000});
 });
 $("resetBtn").addEventListener("click", ()=>{
-  if(confirm("Azzerare tutti i punti spuntati e iniziare un nuovo giro?")){ S.done=[]; save(); render(); toast("Giro azzerato"); window.scrollTo({top:0,behavior:"smooth"}); }
+  if(confirm("Azzerare tutti i punti spuntati e iniziare un nuovo giro?")){ S.done=[]; S.times={}; save(); render(); toast("Giro azzerato"); window.scrollTo({top:0,behavior:"smooth"}); }
+});
+
+$("clSum").addEventListener("click", closeSummary);
+$("ov").addEventListener("click", e=>{ if(e.target.id==="ov") closeSummary(); });
+document.addEventListener("keydown", e=>{ if(e.key==="Escape") closeSummary(); });
+$("cpSum").addEventListener("click", async ()=>{
+  const txt = "Riepilogo giro\n"+sumRows().map((p,i)=>(i+1)+". "+p.n+" - "+fmt(S.times[p.id])).join("\n");
+  toast(await copy(txt) ? "Riepilogo copiato" : "Copia non riuscita");
 });
 
 /* ---------- Tema ---------- */
