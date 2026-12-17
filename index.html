@@ -132,6 +132,7 @@ const POINTS = [
  {id:17, n:"Palazzo di Giustizia", a:"Via Niccolò Tommaseo, 55, Padova", c:[45.4146938,11.8872244]},
  {id:18, n:"Abitazione Presidente Corte d'Appello", a:"Via Monsignor Giuseppe Toniolo, 8, Padova", c:[45.4009519,11.9010643]}
 ];
+const EXTRA = [{id:100, n:"Caserma Luigi Pierobon - 32° Reggimento Trasmissioni", a:"Via Chiesanuova, 68, Padova", c:[45.3881,11.8508], z:"35136"}]; // solo come partenza
 const MAX_DEST = 9;           // 1 origine + max 9 tra tappe e destinazione = 10 punti
 const KEY = "giroPadova.v1";
 
@@ -157,7 +158,7 @@ function dist(a,b){ // haversine in km
   return 2*R*Math.asin(Math.sqrt(h));
 }
 function esc(s){ return s.replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
-const byId = id => id===0 ? BASE : POINTS.find(p=>p.id===id);
+const byId = id => id===0 ? BASE : (POINTS.find(p=>p.id===id) || EXTRA.find(p=>p.id===id));
 const isDone = id => S.done.includes(id);
 
 function originInfo(){
@@ -222,6 +223,7 @@ function render(){
   const sel=$("originSel");
   if(!sel.options.length){
     sel.innerHTML = '<option value="p0">Questura di Padova (base)</option>'+
+      EXTRA.map(p=>'<option value="p'+p.id+'">'+esc(p.n)+"</option>").join("")+
       POINTS.map(p=>'<option value="p'+p.id+'">'+esc(p.n)+"</option>").join("")+
       '<option value="custom">Coordinate personalizzate…</option>';
   }
