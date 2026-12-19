@@ -1,6 +1,3 @@
-<!-- Ideato da Gabriele Villani -->
-<!-- Ideato da Gabriele Villani -->
- 
 <!DOCTYPE html>
 <html lang="it">
 <head>
@@ -103,6 +100,7 @@ td.t{white-space:nowrap;font-variant-numeric:tabular-nums}
 
 <section class="card">
   <h2>Percorso su Google Maps</h2>
+  <div class="status" id="mxStatus"></div>
   <div id="routes"></div>
 </section>
 
@@ -189,14 +187,82 @@ const addrOf = p => p.a.replace(/\s*\(.*?\)/g,"").replace(/,?\s*Padova\s*$/i,"")
 const refOf = p => addrOf(p);
 
 /* ---------- Ordinamento (vicino -> lontano, catena) ---------- */
+const OSRM = "https://router.project-osrm.org/table/v1/driving/";
+let MX = null, mxState = "idle", mxFail = null;   // MX = {key, m: matrice distanze in metri}
+const mxKey = () => originInfo().c.join(",");
+const mxOk = () => !!(MX && MX.key === mxKey());
+const pIdx = p => POINTS.indexOf(p) + 1;          // 0 = partenza
+
 function orderRemaining(){
-  let rest = POINTS.filter(p=>!isDone(p.id)), cur = originInfo().c, out = [];
+  const road = mxOk();
+  const cost = (a,b) => road ? (MX.m[a.i][b.i] ?? 1e12) : dist(a.c,b.c)*1000;
+  let rest = POINTS.filter(p=>!isDone(p.id)), cur = {i:0, c:originInfo().c}, out = [];
   while(rest.length){
     let bi=0, bd=Infinity;
-    rest.forEach((p,i)=>{ const d=dist(cur,p.c); if(d<bd){bd=d;bi=i;} });
-    const n = rest.splice(bi,1)[0]; out.push(n); cur = n.c;
+    rest.forEach((p,i)=>{ const d=cost(cur,{i:pIdx(p),c:p.c}); if(d<bd){bd=d;bi=i;} });
+    const n = rest.splice(bi,1)[0]; out.push(n); cur = {i:pIdx(n), c:n.c};
   }
   return out;
+}
+function paintMx(){
+  const el=$("mxStatus"); if(!el) return;
+  el.className="status";
+  if(mxOk()) el.textContent="✓ Ordine in base alla distanza stradale.";
+  else if(mxFail===mxKey() && mxState!=="loading"){
+    el.className="status err";
+    el.innerHTML="Distanze stradali non disponibili: sto usando la linea d’aria.<br><small>Motivo: "+esc(mxErr||"sconosciuto")+"</small><br><button class=\"btn sm\" id=\"mxRetry\" type=\"button\" style=\"margin-top:6px\">↻ Riprova</button>";
+  } else el.textContent="Calcolo le distanze stradali…";
+}
+let mxErr = "";
+async function getJson(url, opt){
+  let to; const timeout=new Promise((_,rej)=>{ to=setTimeout(()=>rej(Object.assign(new Error("timeout"),{name:"TimeoutError"})),10000); });
+  const run=(async()=>{
+    const r=await fetch(url,opt||{});
+    let j=null; try{ j=await r.json(); }catch(_){}
+    if(!r.ok) throw new Error("HTTP "+r.status+(j&&(j.message||j.error)?" "+(j.message||j.error):""));
+    return j;
+  })();
+  run.catch(()=>{});
+  try{ return await Promise.race([run,timeout]); } finally { clearTimeout(to); }
+}
+const ROUTERS=[
+  {n:"OSRM", u:"https://router.project-osrm.org/table/v1/driving/"},
+  {n:"OSM-DE", u:"https://routing.openstreetmap.de/routed-car/table/v1/driving/"}
+];
+async function fetchMatrix(co){
+  const errs=[], path=co.map(c=>c[1]+","+c[0]).join(";");
+  for(const R of ROUTERS){
+    for(const ann of ["distance","duration"]){
+      try{
+        const j=await getJson(R.u+path+"?annotations="+ann);
+        const mat=j&&(j.distances||j.durations);
+        if(j&&j.code==="Ok"&&Array.isArray(mat)) return mat;
+        throw new Error((j&&(j.code||j.message))||"risposta non valida");
+      }catch(e){
+        errs.push(R.n+": "+(e.name==="TimeoutError"?"timeout":e.message));
+        if(e instanceof TypeError || e.name==="TimeoutError") break;   // rete/CORS: inutile riprovare con altro parametro
+      }
+    }
+  }
+  try{
+    const pts=co.map(c=>({lat:c[0],lon:c[1]}));
+    const j=await getJson("https://valhalla1.openstreetmap.de/sources_to_targets",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({sources:pts,targets:pts,costing:"auto"})});
+    const rows=j&&j.sources_to_targets;
+    if(!Array.isArray(rows)) throw new Error("risposta non valida");
+    return rows.map(r=>r.map(x=>x&&x.distance!=null?x.distance*1000:null));
+  }catch(e){ errs.push("Valhalla: "+(e.name==="TimeoutError"?"timeout":e.message)); }
+  throw new Error(errs.join(" | "));
+}
+async function loadMatrix(force){
+  if(mxState==="loading") return;
+  const key=mxKey(); if(!force && mxOk()) return;
+  mxState="loading"; mxFail=null; mxErr=""; paintMx();
+  try{
+    const mat=await fetchMatrix([originInfo().c,...POINTS.map(p=>p.c)]);
+    MX={key,m:mat}; mxState="ok";
+  }catch(e){ mxState="err"; mxFail=key; mxErr=e.message||String(e); }
+  if(mxState==="loading") mxState="idle";
+  render();
 }
 
 /* ---------- Link Google Maps ---------- */
@@ -263,7 +329,9 @@ function render(){
 
 
   // lista
+  if(mxState!=="loading" && !mxOk() && mxFail!==mxKey()) loadMatrix();
   const order = orderRemaining();
+  paintMx();
   const pos = {}; order.forEach((p,i)=>pos[p.id]=i+1);
   $("list").innerHTML = [...order, ...POINTS.filter(p=>isDone(p.id))].map(p=>{
     const d=isDone(p.id);
@@ -332,6 +400,7 @@ $("resetBtn").addEventListener("click", ()=>{
   if(confirm("Azzerare tutti i punti spuntati e iniziare un nuovo giro?")){ S.done=[]; S.times={}; save(); render(); toast("Giro azzerato"); window.scrollTo({top:0,behavior:"smooth"}); }
 });
 
+$("mxStatus").addEventListener("click", e=>{ if(e.target.id==="mxRetry"){ mxFail=null; loadMatrix(true); } });
 $("clSum").addEventListener("click", closeSummary);
 $("ov").addEventListener("click", e=>{ if(e.target.id==="ov") closeSummary(); });
 document.addEventListener("keydown", e=>{ if(e.key==="Escape") closeSummary(); });
