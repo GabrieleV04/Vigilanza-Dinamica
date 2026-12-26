@@ -206,7 +206,7 @@ const pIdx = p => POINTS.indexOf(p) + 1;          // 0 = partenza
 
 function orderRemaining(){
   const road = mxOk();
-  const cost = (a,b) => road ? (MX.m[a.i][b.i] ?? 1e12) : dist(a.c,b.c)*1000;
+  const cost = (a,b) => road ? (MX.m[a.i][b.i] ?? dist(a.c,b.c)*3000) : dist(a.c,b.c)*1000;
   let rest = POINTS.filter(p=>!isDone(p.id)), cur = {i:0, c:originInfo().c}, out = [];
   while(rest.length){
     let bi=0, bd=Infinity;
@@ -245,7 +245,7 @@ const VOPT = {auto:{ignore_access:true}};     // ignora le restrizioni di access
 async function fetchMatrix(co){
   const errs=[];
   try{
-    const pts=co.map(c=>({lat:c[0],lon:c[1]}));
+    const pts=co.map(c=>({lat:c[0],lon:c[1],radius:80}));
     const q={sources:pts,targets:pts,costing:"auto",costing_options:VOPT};
     const j=await getJson(VAL+"sources_to_targets?json="+encodeURIComponent(JSON.stringify(q)));
     const rows=j&&j.sources_to_targets;
@@ -390,15 +390,27 @@ function legCoords(order){
   }
   return out;
 }
+const vlocs = pts => pts.map(c=>({lat:c[0],lon:c[1],radius:80}));   // radius: cerca strade percorribili nei dintorni
+async function vroute(pts){
+  const q={locations:vlocs(pts),costing:"auto",costing_options:VOPT,directions_options:{units:"km"}};
+  const j=await getJson(VAL+"route?json="+encodeURIComponent(JSON.stringify(q)));
+  const shape=j.trip.legs.flatMap(l=>decode6(l.shape));
+  if(!shape.length) throw new Error("percorso vuoto");
+  return shape;
+}
 async function fetchRoute(key,pts){
   routeState.set(key,"loading");
   try{
-    const q={locations:pts.map(c=>({lat:c[0],lon:c[1]})),costing:"auto",costing_options:VOPT,directions_options:{units:"km"}};
-    const j=await getJson(VAL+"route?json="+encodeURIComponent(JSON.stringify(q)));
-    const shape=j.trip.legs.flatMap(l=>decode6(l.shape));
-    if(!shape.length) throw new Error("percorso vuoto");
-    routeCache.set(key,shape); routeState.set(key,"ok");
-  }catch(e){ routeState.set(key,"err:"+(e.message||e)); }
+    routeCache.set(key,[{pts:await vroute(pts),road:true}]); routeState.set(key,"ok");
+  }catch(e){
+    // un punto o un tratto non raggiungibile in auto (es. zona pedonale): provo tratto per tratto
+    const segs=[]; let bad=0, last="";
+    for(let i=0;i<pts.length-1;i++){
+      try{ segs.push({pts:await vroute([pts[i],pts[i+1]]),road:true}); }
+      catch(e2){ bad++; last=e2.message||String(e2); segs.push({pts:[pts[i],pts[i+1]],road:false}); }
+    }
+    routeCache.set(key,segs); routeState.set(key,bad===pts.length-1?"err:"+last:"partial:"+bad);
+  }
   drawMap();
 }
 function drawMap(){
@@ -413,17 +425,14 @@ function drawMap(){
   map.invalidateSize(); layer.clearLayers();
   const o=originInfo().c, bounds=[o], pos={}; lastOrder.forEach((p,i)=>pos[p.id]=i+1);
   const icon=(t,c)=>L.divIcon({className:"",html:'<div class="mk '+c+'">'+t+"</div>",iconSize:[30,30],iconAnchor:[15,15]});
-  // linee: percorso su strada se disponibile, altrimenti linea retta tratteggiata
-  let status="ok", errTxt="";
+  // linee: percorso su strada (pieno); tratti non calcolabili in linea retta (tratteggiati)
+  let bad=0, load=false, errTxt="";
   legCoords(lastOrder).forEach((pts,i)=>{
-    const key=JSON.stringify(pts), col=i%2?"#ea580c":"#2563eb", shape=routeCache.get(key);
-    if(shape) L.polyline(shape,{color:col,weight:5,opacity:.85}).addTo(layer);
-    else{
-      L.polyline(pts,{color:col,weight:3,dashArray:"6 8"}).addTo(layer);
-      const st=routeState.get(key);
-      if(!st) fetchRoute(key,pts);
-      if(st&&st.startsWith("err")){ status="err"; errTxt=st.slice(4); } else status = status==="err"?"err":"load";
-    }
+    const key=JSON.stringify(pts), col=i%2?"#ea580c":"#2563eb", segs=routeCache.get(key), st=routeState.get(key);
+    if(segs) segs.forEach(sg=>L.polyline(sg.pts, sg.road?{color:col,weight:5,opacity:.85}:{color:col,weight:3,dashArray:"6 8"}).addTo(layer));
+    else{ L.polyline(pts,{color:col,weight:3,dashArray:"6 8"}).addTo(layer); load=true; if(!st) fetchRoute(key,pts); }
+    if(st&&st.startsWith("partial:")) bad+=parseInt(st.slice(8))||0;
+    if(st&&st.startsWith("err:")) errTxt=st.slice(4);
   });
   L.marker(o,{icon:icon("P","o")}).bindPopup("Partenza<br><small>"+esc(originInfo().label)+"</small>").addTo(layer);
   POINTS.forEach(p=>{
@@ -432,10 +441,11 @@ function drawMap(){
       "<b>"+esc(p.n)+"</b><br><small>"+esc(p.a)+'</small><br><button class="btn" type="button" onclick="togglePt('+p.id+')">'+(d?"↩ Annulla “fatto”":"✓ Segna come fatto")+"</button>").addTo(layer);
   });
   if(fitKey!==mxKey()){ map.fitBounds(bounds,{padding:[24,24]}); fitKey=mxKey(); }
-  msg.className="status"+(status==="err"?" err":"");
-  msg.textContent = status==="ok" ? "Percorso disegnato sulle strade, ZTL consentite. La navigazione resta su Google Maps."
-    : status==="load" ? "Calcolo il percorso sulle strade… (linea tratteggiata provvisoria)"
-    : "Percorso stradale non disponibile ("+errTxt+"): linea tratteggiata retta.";
+  msg.className="status"+(errTxt&&!load?" err":"");
+  msg.textContent = load ? "Calcolo il percorso sulle strade… (linea tratteggiata provvisoria)"
+    : errTxt ? "Percorso stradale non disponibile ("+errTxt+"): linee rette tratteggiate."
+    : bad ? bad+(bad===1?" tratto non calcolabile":" tratti non calcolabili")+" su strada (probabili zone pedonali): in linea retta tratteggiata. Il resto è sulle strade, ZTL consentite."
+    : "Percorso disegnato sulle strade, ZTL consentite. La navigazione resta su Google Maps.";
 }
 $("mapBtn").addEventListener("click", ()=>{ S.showMap=!S.showMap; save(); render(); });
 
