@@ -5,8 +5,8 @@
 <title>Giro Padova</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#14213d">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <style>
 :root{--bg:#eef1f6;--card:#fff;--ink:#14213d;--mute:#5b6577;--line:#d5dbe6;--acc:#1d4ed8;--acc-ink:#fff;--ok:#15803d;--okbg:#e3f4e8;--warn:#b91c1c;color-scheme:light}
 :root[data-theme="dark"]{--bg:#0d1320;--card:#172033;--ink:#e8edf7;--mute:#97a3b8;--line:#2a3650;--acc:#5b8dff;--acc-ink:#07101f;--ok:#4ade80;--okbg:#14301f;--warn:#f87171;color-scheme:dark}
@@ -72,7 +72,7 @@ ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .pb{display:grid;gap:6px;margin-top:6px}.pb .btn{margin-top:0}
 .mk{width:30px;height:30px;border-radius:50%;background:var(--acc);color:var(--acc-ink);display:grid;place-items:center;font-weight:700;font-size:.85rem;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.5)}
 .mk.d{background:#9aa3b2;color:#fff}.mk.o{background:#111;color:#fff}
-.leaflet-popup-content{color:#14213d;margin:10px 12px}.leaflet-popup-content .btn{min-height:44px;margin-top:8px;color:#14213d}
+.maplibregl-popup-content{color:#14213d;padding:14px 16px 12px;max-width:260px}.maplibregl-popup-content .btn{min-height:44px;color:#14213d}.mk{cursor:pointer}
 .ov{position:fixed;inset:0;background:rgba(0,0,0,.55);display:grid;place-items:center;padding:14px;z-index:20}
 .ov[hidden]{display:none}
 .dlg{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;max-width:560px;width:100%;max-height:88vh;display:flex;flex-direction:column;gap:12px}
@@ -388,7 +388,7 @@ function render(){
 }
 
 /* ---------- Mappa ---------- */
-let map=null, layer=null, lastOrder=[], fitKey=null;
+let map=null, mapLoaded=false, mks=[], pops=[], lastOrder=[], fitKey=null;
 const routeCache=new Map(), routeState=new Map();
 function decode6(str){
   let i=0,lat=0,lon=0; const out=[];
@@ -436,35 +436,52 @@ async function fetchRoute(key,pts){
 function drawMap(){
   if(!S.showMap) return;
   const msg=$("mapMsg");
-  if(!window.L){ msg.className="status err"; msg.textContent="Mappa non caricata: serve la connessione internet."; return; }
+  if(!window.maplibregl){ msg.className="status err"; msg.textContent="Mappa non caricata: serve la connessione internet."; return; }
   if(!map){
-    map=L.map("map").setView([45.4064,11.8768],12);
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap"}).addTo(map);
-    layer=L.layerGroup().addTo(map);
-    map.on("dragstart",()=>{ if(live.follow){ live.follow=false; liveUI(); } });
+    map=new maplibregl.Map({container:"map",center:[11.8768,45.4064],zoom:12,pitchWithRotate:false,touchPitch:false,
+      style:{version:8,sources:{osm:{type:"raster",tiles:["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],tileSize:256,maxzoom:19,attribution:"© OpenStreetMap"}},layers:[{id:"osm",type:"raster",source:"osm"}]}});
+    map.addControl(new maplibregl.NavigationControl({showZoom:false,visualizePitch:false}),"top-right");   // bussola: tocca per tornare col nord in alto
+    map.on("load",()=>{
+      map.addSource("lines",{type:"geojson",data:{type:"FeatureCollection",features:[]}});
+      map.addLayer({id:"l-solid",type:"line",source:"lines",filter:["==",["get","road"],true],layout:{"line-cap":"round","line-join":"round"},paint:{"line-color":["get","col"],"line-width":5,"line-opacity":.85}});
+      map.addLayer({id:"l-dash",type:"line",source:"lines",filter:["==",["get","road"],false],paint:{"line-color":["get","col"],"line-width":3,"line-dasharray":[2,2]}});
+      mapLoaded=true; drawMap();
+    });
+    map.on("rotate",setArrow);
+    const off=e=>{ if(e.originalEvent && live.follow){ live.follow=false; liveUI(); } };   // se muovi/ruoti con le dita, il seguimento si spegne
+    map.on("dragstart",off); map.on("rotatestart",off);
   }
-  map.invalidateSize(); layer.clearLayers();
-  const o=originInfo().c, bounds=[o], pos={}; lastOrder.forEach((p,i)=>pos[p.id]=i+1);
-  const icon=(t,c)=>L.divIcon({className:"",html:'<div class="mk '+c+'">'+t+"</div>",iconSize:[30,30],iconAnchor:[15,15]});
-  // linee: percorso su strada (pieno); tratti non calcolabili in linea retta (tratteggiati)
-  let bad=0, load=false, errTxt="";
+  if(!mapLoaded) return;
+  map.resize();
+  mks.forEach(m=>m.remove()); pops.forEach(p=>p.remove()); mks=[]; pops=[];
+  const o=originInfo().c, pos={}; lastOrder.forEach((p,i)=>pos[p.id]=i+1);
+  const feats=[]; let bad=0, load=false, errTxt="";
   legCoords(lastOrder).forEach((pts,i)=>{
     const key=JSON.stringify(pts), col=i%2?"#ea580c":"#2563eb", segs=routeCache.get(key), st=routeState.get(key);
-    if(segs) segs.forEach(sg=>L.polyline(sg.pts, sg.road?{color:col,weight:5,opacity:.85}:{color:col,weight:3,dashArray:"6 8"}).addTo(layer));
-    else{ L.polyline(pts,{color:col,weight:3,dashArray:"6 8"}).addTo(layer); load=true; if(!st) fetchRoute(key,pts); }
+    const add=(arr,road)=>feats.push({type:"Feature",properties:{col,road},geometry:{type:"LineString",coordinates:arr.map(q=>[q[1],q[0]])}});
+    if(segs) segs.forEach(sg=>add(sg.pts,sg.road));
+    else{ add(pts,false); load=true; if(!st) fetchRoute(key,pts); }
     if(st&&st.startsWith("partial:")) bad+=parseInt(st.slice(8))||0;
     if(st&&st.startsWith("err:")) errTxt=st.slice(4);
   });
-  L.marker(o,{icon:icon("P","o")}).bindPopup("Partenza<br><small>"+esc(originInfo().label)+"</small>").addTo(layer);
+  map.getSource("lines").setData({type:"FeatureCollection",features:feats});
+  const addMk=(ll,t,c,op,html)=>{
+    const el=document.createElement("div"); el.className="mk "+c; el.textContent=t; if(op!=null) el.style.opacity=op;
+    const m=new maplibregl.Marker({element:el}).setLngLat([ll[1],ll[0]]);
+    if(html){ const pp=new maplibregl.Popup({offset:18}).setHTML(html); pops.push(pp); m.setPopup(pp); }
+    m.addTo(map); mks.push(m);
+  };
+  addMk(o,"P","o",null,"Partenza<br><small>"+esc(originInfo().label)+"</small>");
+  const bb=new maplibregl.LngLatBounds(); bb.extend([o[1],o[0]]);
   POINTS.forEach(p=>{
-    const d=isDone(p.id); bounds.push(p.c);
+    const d=isDone(p.id); bb.extend([p.c[1],p.c[0]]);
     const head="<b>"+esc(p.n)+"</b><br><small>"+esc(p.a)+"</small>";
     const body = d
       ? '<div class="pb"><div>Punto già tolto. Rimetterlo nel giro?</div><button class="btn" type="button" onclick="togglePt('+p.id+')">↩ Sì, rimettilo</button><button class="btn" type="button" onclick="closePop()">No</button></div>'
       : '<div class="pb"><div>Vuoi toglierlo dal giro?</div><button class="btn" type="button" onclick="togglePt('+p.id+')">✓ Sì, toglilo</button><button class="btn" type="button" onclick="closePop()">No</button></div>';
-    L.marker(p.c,{icon:icon(d?"✓":pos[p.id],d?"d":""),opacity:d?.45:1}).bindPopup(head+body).addTo(layer);
+    addMk(p.c,d?"✓":pos[p.id],d?"d":"",d?.45:1,head+body);
   });
-  if(fitKey!==mxKey()){ map.fitBounds(bounds,{padding:[24,24]}); fitKey=mxKey(); }
+  if(fitKey!==mxKey() && !(live.id!==null && live.follow)){ map.fitBounds(bb,{padding:40,duration:0}); fitKey=mxKey(); }
   msg.className="status"+(errTxt&&!load?" err":"");
   msg.textContent = load ? "Calcolo il percorso sulle strade… (linea tratteggiata provvisoria)"
     : errTxt ? "Percorso stradale non disponibile ("+errTxt+"): linee rette tratteggiate."
@@ -474,18 +491,28 @@ function drawMap(){
 $("mapBtn").addEventListener("click", ()=>{ S.showMap=!S.showMap; save(); render(); });
 
 /* ---------- Posizione live ---------- */
-const live={id:null,pos:null,mk:null,ci:null,follow:true,wl:null};
+const live={id:null,pos:null,mk:null,follow:true,wl:null,last:0};
+const hdg={gps:null,speed:0,comp:null};
+const angDiff=(a,b)=>((a-b+540)%360)-180;
+const curHdg=()=>(hdg.speed>1.5 && hdg.gps!=null) ? hdg.gps : hdg.comp;   // in movimento: direzione GPS, da fermo: bussola
 function liveUI(){
   $("liveBtn").textContent = live.id!==null ? "⏹ Ferma posizione live" : "🚗 Posizione live";
   $("followBtn").textContent = live.follow ? "🎯 Segui: sì" : "🎯 Segui: no";
   $("followBtn").disabled = live.id===null; $("startBtn").disabled = !live.pos;
 }
-const hdg={gps:null,speed:0,comp:null};
 function setArrow(){
   if(!live.mk) return;
-  const deg=(hdg.speed>1.5 && hdg.gps!=null) ? hdg.gps : hdg.comp;   // in movimento: direzione GPS, da fermo: bussola
-  const el=live.mk.getElement(), a=el&&el.querySelector(".arr"); if(!a) return;
-  if(deg==null){ a.style.opacity=0; } else { a.style.opacity=1; a.style.transform="rotate("+deg+"deg)"; }
+  const deg=curHdg(), a=live.mk.getElement().querySelector(".arr"); if(!a) return;
+  if(deg==null){ a.style.opacity=0; return; }
+  a.style.opacity=1; a.style.transform="rotate("+(deg-(map?map.getBearing():0))+"deg)";
+}
+function followCam(force){          // la mappa segue la macchinina e gira nella direzione di marcia
+  if(!live.follow||!live.pos||!map||!mapLoaded) return;
+  const now=Date.now(); if(!force && now-live.last<350) return; live.last=now;
+  const deg=curHdg(), o={center:[live.pos[1],live.pos[0]],duration:300,easing:t=>t};
+  if(deg!=null && (force || Math.abs(angDiff(deg,map.getBearing()))>3)) o.bearing=deg;
+  if(force) o.zoom=Math.max(map.getZoom(),16);
+  map.easeTo(o);
 }
 function onOrient(e){
   let h=null;
@@ -497,7 +524,8 @@ function onOrient(e){
     h=Math.atan(vx/vy); if(vy<0) h+=Math.PI; else if(vx<0) h+=2*Math.PI; h*=180/Math.PI;
   }
   if(h==null||isNaN(h)) return;
-  hdg.comp=h; setArrow();
+  hdg.comp = hdg.comp==null ? h : (hdg.comp+angDiff(h,hdg.comp)*0.25+360)%360;   // filtro anti-tremolio
+  setArrow(); followCam();
 }
 async function orientOn(){
   try{
@@ -528,25 +556,23 @@ function liveOn(){
 function liveOff(){
   if(live.id!==null) navigator.geolocation.clearWatch(live.id);
   live.id=null; wakeOff(); orientOff();
-  if(map){ if(live.mk) map.removeLayer(live.mk); if(live.ci) map.removeLayer(live.ci); }
-  live.mk=live.ci=null; live.pos=null; $("liveMsg").textContent=""; liveUI();
+  if(live.mk) live.mk.remove();
+  live.mk=null; live.pos=null; $("liveMsg").textContent=""; liveUI();
 }
 function onFix(p){
   hdg.gps=(typeof p.coords.heading==="number"&&!isNaN(p.coords.heading))?p.coords.heading:null; hdg.speed=p.coords.speed||0;
   const ll=[p.coords.latitude,p.coords.longitude]; live.pos=ll;
-  if(map && window.L){
+  if(map && window.maplibregl){
     if(!live.mk){
-      live.mk=L.marker(ll,{icon:L.divIcon({className:"",html:'<div class="lv"><div class="arr"><i></i></div><div class="car">🚗</div></div>',iconSize:[64,64],iconAnchor:[32,32]}),zIndexOffset:1000}).addTo(map);
-      live.ci=L.circle(ll,{radius:p.coords.accuracy,weight:1,fillOpacity:.1}).addTo(map);
-      if(live.follow) map.setView(ll,16);
-    } else {
-      live.mk.setLatLng(ll); live.ci.setLatLng(ll).setRadius(p.coords.accuracy);
-      if(live.follow) map.panTo(ll);
-    }
+      const el=document.createElement("div"); el.style.cssText="width:64px;height:64px";
+      el.innerHTML='<div class="lv"><div class="arr"><i></i></div><div class="car">🚗</div></div>';
+      live.mk=new maplibregl.Marker({element:el}).setLngLat([ll[1],ll[0]]).addTo(map);
+      followCam(true);
+    } else live.mk.setLngLat([ll[1],ll[0]]);
   }
   const v = p.coords.speed!=null && p.coords.speed>=0 ? Math.round(p.coords.speed*3.6)+" km/h · " : "";
   $("liveMsg").className="status"; $("liveMsg").textContent=v+"precisione ±"+Math.round(p.coords.accuracy)+" m";
-  setArrow(); liveUI();
+  setArrow(); followCam(); liveUI();
 }
 function onErr(e){
   const m=$("liveMsg"); m.className="status err";
@@ -554,32 +580,29 @@ function onErr(e){
     : e.code===3 ? "Segnale GPS lento, continuo a cercare…" : "Posizione non disponibile.";
   if(e.code===1) liveOff();
 }
+function recenter(){
+  if(live.id===null){ liveOn(); return; }
+  live.follow=true; liveUI(); followCam(true);
+}
 $("liveBtn").addEventListener("click", ()=>{ live.id!==null ? liveOff() : liveOn(); });
-$("followBtn").addEventListener("click", ()=>{
-  live.follow=!live.follow; liveUI();
-  if(live.follow && live.pos && map) map.setView(live.pos,Math.max(map.getZoom(),15));
-});
+$("followBtn").addEventListener("click", ()=>{ live.follow=!live.follow; liveUI(); if(live.follow) followCam(true); });
+$("centerBtn").addEventListener("click", recenter);
 $("startBtn").addEventListener("click", ()=>{
   if(!live.pos) return;
   S.gps={c:live.pos}; S.origin={type:"gps"}; save(); render(); toast("Partenza impostata sulla tua posizione");
 });
 document.addEventListener("visibilitychange", ()=>{ if(!document.hidden && live.id!==null) wakeOn(); });
 
-/* ---------- Schermo intero e ricentra ---------- */
+/* ---------- Schermo intero ---------- */
 let fs=false;
 function setFs(on){
   if(on && !S.showMap){ S.showMap=true; save(); render(); }
   fs=on; $("mapCard").classList.toggle("mapfs",on); document.body.style.overflow=on?"hidden":"";
   $("fsBtn").textContent=on?"✕ Chiudi":"⛶ Schermo intero";
-  if(map) setTimeout(()=>map.invalidateSize(),60);
+  if(map) setTimeout(()=>map.resize(),60);
 }
 $("fsBtn").addEventListener("click", ()=>setFs(!fs));
 document.addEventListener("keydown", e=>{ if(e.key==="Escape" && fs) setFs(false); });
-$("centerBtn").addEventListener("click", ()=>{
-  if(live.id===null){ liveOn(); return; }
-  live.follow=true; liveUI();
-  if(live.pos && map) map.setView(live.pos,Math.max(map.getZoom(),16));
-});
 
 /* ---------- Eventi ---------- */
 function setDone(id,on){
@@ -589,8 +612,8 @@ function setDone(id,on){
   save(); render();
   if(on && POINTS.every(p=>isDone(p.id))) showSummary();
 }
-window.closePop = () => { if(map) map.closePopup(); };
-window.togglePt = id => { setDone(id,!isDone(id)); if(map) map.closePopup(); };
+window.closePop = () => { pops.forEach(p=>p.remove()); };
+window.togglePt = id => { setDone(id,!isDone(id)); closePop(); };
 $("list").addEventListener("change", e=>{
   const id=+e.target.dataset.id; if(!id) return;
   setDone(id,e.target.checked);
