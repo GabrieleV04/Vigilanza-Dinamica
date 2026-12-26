@@ -57,6 +57,7 @@ ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .leg small{color:var(--mute);display:block}
 .empty{text-align:center;color:var(--ok);font-weight:700;padding:10px}
 #map{height:62vh;min-height:320px;border-radius:12px;margin-top:10px;position:relative;z-index:0;isolation:isolate}
+.car{font-size:28px;line-height:36px;text-align:center;filter:drop-shadow(0 1px 2px rgba(0,0,0,.6))}
 .mk{width:30px;height:30px;border-radius:50%;background:var(--acc);color:var(--acc-ink);display:grid;place-items:center;font-weight:700;font-size:.85rem;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.5)}
 .mk.d{background:var(--ok)}.mk.o{background:#111;color:#fff}
 .leaflet-popup-content{color:#14213d;margin:10px 12px}.leaflet-popup-content .btn{min-height:44px;margin-top:8px;color:#14213d}
@@ -112,7 +113,14 @@ td.t{white-space:nowrap;font-variant-numeric:tabular-nums}
 
 <section class="card">
   <div class="row"><h2 class="grow" style="margin:0;align-self:center">Mappa</h2><button class="btn sm" id="mapBtn" type="button">Mostra</button></div>
-  <div id="mapWrap" hidden><div id="map"></div><div class="status" id="mapMsg"></div></div>
+  <div id="mapWrap" hidden>
+    <div class="row" style="flex-wrap:wrap;margin-top:10px">
+      <button class="btn sm" id="liveBtn" type="button">🚗 Posizione live</button>
+      <button class="btn sm" id="followBtn" type="button" disabled>🎯 Segui: sì</button>
+      <button class="btn sm" id="startBtn" type="button" disabled>📍 Usa come partenza</button>
+    </div>
+    <div class="status" id="liveMsg"></div>
+    <div id="map"></div><div class="status" id="mapMsg"></div></div>
 </section>
 
 <section>
@@ -421,6 +429,7 @@ function drawMap(){
     map=L.map("map").setView([45.4064,11.8768],12);
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap"}).addTo(map);
     layer=L.layerGroup().addTo(map);
+    map.on("dragstart",()=>{ if(live.follow){ live.follow=false; liveUI(); } });
   }
   map.invalidateSize(); layer.clearLayers();
   const o=originInfo().c, bounds=[o], pos={}; lastOrder.forEach((p,i)=>pos[p.id]=i+1);
@@ -449,8 +458,66 @@ function drawMap(){
 }
 $("mapBtn").addEventListener("click", ()=>{ S.showMap=!S.showMap; save(); render(); });
 
+/* ---------- Posizione live ---------- */
+const live={id:null,pos:null,mk:null,ci:null,follow:true,wl:null};
+function liveUI(){
+  $("liveBtn").textContent = live.id!==null ? "⏹ Ferma posizione live" : "🚗 Posizione live";
+  $("followBtn").textContent = live.follow ? "🎯 Segui: sì" : "🎯 Segui: no";
+  $("followBtn").disabled = live.id===null; $("startBtn").disabled = !live.pos;
+}
+async function wakeOn(){ try{ if(navigator.wakeLock) live.wl=await navigator.wakeLock.request("screen"); }catch(e){} }
+function wakeOff(){ try{ if(live.wl) live.wl.release(); }catch(e){} live.wl=null; }
+function liveOn(){
+  const msg=$("liveMsg");
+  if(!window.isSecureContext||!navigator.geolocation){ msg.className="status err"; msg.textContent="Il GPS richiede una pagina https e un dispositivo con GPS."; return; }
+  if(!S.showMap){ S.showMap=true; save(); render(); }
+  msg.className="status"; msg.textContent="Cerco la posizione…";
+  live.follow=true;
+  live.id=navigator.geolocation.watchPosition(onFix,onErr,{enableHighAccuracy:true,maximumAge:1000,timeout:20000});
+  wakeOn(); liveUI();
+}
+function liveOff(){
+  if(live.id!==null) navigator.geolocation.clearWatch(live.id);
+  live.id=null; wakeOff();
+  if(map){ if(live.mk) map.removeLayer(live.mk); if(live.ci) map.removeLayer(live.ci); }
+  live.mk=live.ci=null; live.pos=null; $("liveMsg").textContent=""; liveUI();
+}
+function onFix(p){
+  const ll=[p.coords.latitude,p.coords.longitude]; live.pos=ll;
+  if(map && window.L){
+    if(!live.mk){
+      live.mk=L.marker(ll,{icon:L.divIcon({className:"",html:'<div class="car">🚗</div>',iconSize:[36,36],iconAnchor:[18,18]}),zIndexOffset:1000}).addTo(map);
+      live.ci=L.circle(ll,{radius:p.coords.accuracy,weight:1,fillOpacity:.1}).addTo(map);
+      if(live.follow) map.setView(ll,16);
+    } else {
+      live.mk.setLatLng(ll); live.ci.setLatLng(ll).setRadius(p.coords.accuracy);
+      if(live.follow) map.panTo(ll);
+    }
+  }
+  const v = p.coords.speed!=null && p.coords.speed>=0 ? Math.round(p.coords.speed*3.6)+" km/h · " : "";
+  $("liveMsg").className="status"; $("liveMsg").textContent=v+"precisione ±"+Math.round(p.coords.accuracy)+" m";
+  liveUI();
+}
+function onErr(e){
+  const m=$("liveMsg"); m.className="status err";
+  m.textContent = e.code===1 ? "Permesso di posizione negato: abilitalo per questo sito nelle impostazioni del browser."
+    : e.code===3 ? "Segnale GPS lento, continuo a cercare…" : "Posizione non disponibile.";
+  if(e.code===1) liveOff();
+}
+$("liveBtn").addEventListener("click", ()=>{ live.id!==null ? liveOff() : liveOn(); });
+$("followBtn").addEventListener("click", ()=>{
+  live.follow=!live.follow; liveUI();
+  if(live.follow && live.pos && map) map.setView(live.pos,Math.max(map.getZoom(),15));
+});
+$("startBtn").addEventListener("click", ()=>{
+  if(!live.pos) return;
+  S.gps={c:live.pos}; S.origin={type:"gps"}; save(); render(); toast("Partenza impostata sulla tua posizione");
+});
+document.addEventListener("visibilitychange", ()=>{ if(!document.hidden && live.id!==null) wakeOn(); });
+
 /* ---------- Eventi ---------- */
 function setDone(id,on){
+  if(live.pos && S.origin.type==="gps") S.gps={c:live.pos};   // riparte dalla posizione attuale
   if(on){ S.done=[...new Set([...S.done,id])]; S.times[id]=Date.now(); }
   else { S.done=S.done.filter(x=>x!==id); delete S.times[id]; }
   save(); render();
@@ -517,7 +584,7 @@ $("themeBtn").addEventListener("click", ()=>{
   S.theme = document.documentElement.dataset.theme==="dark" ? "light" : "dark"; save(); applyTheme();
 });
 
-load(); applyTheme(); render();
+load(); applyTheme(); render(); liveUI();
 </script>
 </body>
 </html>
