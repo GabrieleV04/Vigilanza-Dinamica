@@ -69,10 +69,18 @@ ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .mapfs .mw{flex:1;min-height:0}
 .mapfs #map{height:100%;min-height:0;margin-top:8px}
 .mapfs #mapBtn{display:none}
-.pb{display:grid;gap:6px;margin-top:6px}.pb .btn{margin-top:0}
+.pb{display:grid;gap:8px;margin-top:8px}
 .mk{width:30px;height:30px;border-radius:50%;background:var(--acc);color:var(--acc-ink);display:grid;place-items:center;font-weight:700;font-size:.85rem;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.5)}
 .mk.d{background:#9aa3b2;color:#fff}.mk.o{background:#111;color:#fff}
-.maplibregl-popup-content{color:#14213d;padding:14px 16px 12px;max-width:260px}.maplibregl-popup-content .btn{min-height:44px;color:#14213d}.mk{cursor:pointer}
+.mk{cursor:pointer}
+.maplibregl-popup{max-width:290px!important}
+.maplibregl-popup-content{background:#fff;color:#14213d;padding:16px 16px 14px;border-radius:14px;font-size:.95rem;line-height:1.35}
+.maplibregl-popup-content b{font-size:1rem}
+.maplibregl-popup-close-button{font-size:26px;line-height:1;padding:4px 12px;color:#14213d}
+.pb div{font-weight:600;margin-top:4px}
+.pb button{display:flex;align-items:center;justify-content:center;width:100%;min-height:50px;border-radius:12px;border:2px solid #1d4ed8;font:inherit;font-size:1rem;font-weight:700;cursor:pointer;margin:0;-webkit-appearance:none;appearance:none}
+.pb button.y{background:#1d4ed8;color:#fff}
+.pb button.n{background:#fff;color:#1d4ed8}
 .ov{position:fixed;inset:0;background:rgba(0,0,0,.55);display:grid;place-items:center;padding:14px;z-index:20}
 .ov[hidden]{display:none}
 .dlg{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;max-width:560px;width:100%;max-height:88vh;display:flex;flex-direction:column;gap:12px}
@@ -477,8 +485,8 @@ function drawMap(){
     const d=isDone(p.id); bb.extend([p.c[1],p.c[0]]);
     const head="<b>"+esc(p.n)+"</b><br><small>"+esc(p.a)+"</small>";
     const body = d
-      ? '<div class="pb"><div>Punto già tolto. Rimetterlo nel giro?</div><button class="btn" type="button" onclick="togglePt('+p.id+')">↩ Sì, rimettilo</button><button class="btn" type="button" onclick="closePop()">No</button></div>'
-      : '<div class="pb"><div>Vuoi toglierlo dal giro?</div><button class="btn" type="button" onclick="togglePt('+p.id+')">✓ Sì, toglilo</button><button class="btn" type="button" onclick="closePop()">No</button></div>';
+      ? '<div class="pb"><div>Punto già tolto. Rimetterlo nel giro?</div><button class="y" type="button" onclick="togglePt('+p.id+')">↩ Sì, rimettilo</button><button class="n" type="button" onclick="closePop()">No</button></div>'
+      : '<div class="pb"><div>Vuoi toglierlo dal giro?</div><button class="y" type="button" onclick="togglePt('+p.id+')">✓ Sì, toglilo</button><button class="n" type="button" onclick="closePop()">No</button></div>';
     addMk(p.c,d?"✓":pos[p.id],d?"d":"",d?.45:1,head+body);
   });
   if(fitKey!==mxKey() && !(live.id!==null && live.follow)){ map.fitBounds(bb,{padding:40,duration:0}); fitKey=mxKey(); }
