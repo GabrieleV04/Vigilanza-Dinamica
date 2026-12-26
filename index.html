@@ -5,6 +5,8 @@
 <title>Giro Padova</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#14213d">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <style>
 :root{--bg:#eef1f6;--card:#fff;--ink:#14213d;--mute:#5b6577;--line:#d5dbe6;--acc:#1d4ed8;--acc-ink:#fff;--ok:#15803d;--okbg:#e3f4e8;--warn:#b91c1c;color-scheme:light}
 :root[data-theme="dark"]{--bg:#0d1320;--card:#172033;--ink:#e8edf7;--mute:#97a3b8;--line:#2a3650;--acc:#5b8dff;--acc-ink:#07101f;--ok:#4ade80;--okbg:#14301f;--warn:#f87171;color-scheme:dark}
@@ -54,6 +56,10 @@ ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .leg{border:1px solid var(--line);border-radius:12px;padding:10px;display:grid;gap:8px;margin-top:10px}
 .leg small{color:var(--mute);display:block}
 .empty{text-align:center;color:var(--ok);font-weight:700;padding:10px}
+#map{height:62vh;min-height:320px;border-radius:12px;margin-top:10px;position:relative;z-index:0;isolation:isolate}
+.mk{width:30px;height:30px;border-radius:50%;background:var(--acc);color:var(--acc-ink);display:grid;place-items:center;font-weight:700;font-size:.85rem;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.5)}
+.mk.d{background:var(--ok)}.mk.o{background:#111;color:#fff}
+.leaflet-popup-content{color:#14213d;margin:10px 12px}.leaflet-popup-content .btn{min-height:44px;margin-top:8px;color:#14213d}
 .ov{position:fixed;inset:0;background:rgba(0,0,0,.55);display:grid;place-items:center;padding:14px;z-index:20}
 .ov[hidden]{display:none}
 .dlg{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;max-width:560px;width:100%;max-height:88vh;display:flex;flex-direction:column;gap:12px}
@@ -104,6 +110,11 @@ td.t{white-space:nowrap;font-variant-numeric:tabular-nums}
   <div id="routes"></div>
 </section>
 
+<section class="card">
+  <div class="row"><h2 class="grow" style="margin:0;align-self:center">Mappa</h2><button class="btn sm" id="mapBtn" type="button">Mostra</button></div>
+  <div id="mapWrap" hidden><div id="map"></div><div class="status" id="mapMsg"></div></div>
+</section>
+
 <section>
   <h2 style="margin:18px 2px 8px">Punti da verificare</h2>
   <ul id="list"></ul>
@@ -143,7 +154,7 @@ const POINTS = [
  {id:14, n:"Ufficio del Giudice di Pace di Padova", a:"Via Carlo Rezzonico, 31, Padova", c:[45.4140257,11.8851456]},
  {id:15, n:"Studio Professionale del Sottosegretario di Stato alla Giustizia", a:"Via Cesare Battisti, 3, Padova", c:[45.407213,11.8776983]},
  {id:16, n:"Abitazione familiare Magistrato", a:"Via Damiano Chiesa, 14, Padova", c:[45.4058275,11.8831219]},
- {id:17, n:"Palazzo di Giustizia", a:"Via Niccolò Tommaseo, 55, Padova", c:[45.414233, 11.887352]},
+ {id:17, n:"Palazzo di Giustizia", a:"Via Niccolò Tommaseo, 55, Padova", c:[45.414233,11.887352], useC:true},
  {id:18, n:"Abitazione Presidente Corte d'Appello", a:"Via Giuseppe Toniolo, 8, Padova", c:[45.4009519,11.9010643]}
 ];
 const EXTRA = [{id:100, n:"Caserma Luigi Pierobon - 32° Reggimento Trasmissioni", a:"Via Chiesanuova, 68, Padova", c:[45.3881,11.8508], z:"35136"}]; // solo come partenza
@@ -152,7 +163,7 @@ const KEY = "giroPadova.v1";
 
 /* ---------- Stato ---------- */
 const $ = id => document.getElementById(id);
-let S = {done:[], times:{}, origin:{type:"point", id:0}, gps:null, custom:null, useAddr:true, altFmt:true, theme:null};
+let S = {done:[], times:{}, showMap:false, origin:{type:"point", id:0}, gps:null, custom:null, useAddr:true, altFmt:true, theme:null};
 
 function load(){
   try{ const r = JSON.parse(localStorage.getItem(KEY)); if(r && typeof r==="object") S = Object.assign(S, r); }catch(e){}
@@ -184,7 +195,7 @@ function originInfo(){
   return {c:p.c, label:p.n};
 }
 const addrOf = p => p.a.replace(/\s*\(.*?\)/g,"").replace(/,?\s*Padova\s*$/i,"")+", "+(p.z?p.z+" ":"")+"Padova PD";
-const refOf = p => addrOf(p);
+const refOf = p => p.useC ? p.c[0]+","+p.c[1] : addrOf(p);   // useC: punto indicato con le coordinate invece che con l’indirizzo
 
 /* ---------- Ordinamento (vicino -> lontano, catena) ---------- */
 const OSRM = "https://router.project-osrm.org/table/v1/driving/";
@@ -207,7 +218,7 @@ function orderRemaining(){
 function paintMx(){
   const el=$("mxStatus"); if(!el) return;
   el.className="status";
-  if(mxOk()) el.textContent="✓ Ordine in base alla distanza stradale.";
+  if(mxOk()) el.textContent="✓ Ordine su strada ("+(MX.src||"")+").";
   else if(mxFail===mxKey() && mxState!=="loading"){
     el.className="status err";
     el.innerHTML="Distanze stradali non disponibili: sto usando la linea d’aria.<br><small>Motivo: "+esc(mxErr||"sconosciuto")+"</small><br><button class=\"btn sm\" id=\"mxRetry\" type=\"button\" style=\"margin-top:6px\">↻ Riprova</button>";
@@ -229,28 +240,27 @@ const ROUTERS=[
   {n:"OSRM", u:"https://router.project-osrm.org/table/v1/driving/"},
   {n:"OSM-DE", u:"https://routing.openstreetmap.de/routed-car/table/v1/driving/"}
 ];
+const VAL = "https://valhalla1.openstreetmap.de/";
+const VOPT = {auto:{ignore_access:true}};     // ignora le restrizioni di accesso (ZTL consentite)
 async function fetchMatrix(co){
-  const errs=[], path=co.map(c=>c[1]+","+c[0]).join(";");
-  for(const R of ROUTERS){
-    for(const ann of ["distance","duration"]){
-      try{
-        const j=await getJson(R.u+path+"?annotations="+ann);
-        const mat=j&&(j.distances||j.durations);
-        if(j&&j.code==="Ok"&&Array.isArray(mat)) return mat;
-        throw new Error((j&&(j.code||j.message))||"risposta non valida");
-      }catch(e){
-        errs.push(R.n+": "+(e.name==="TimeoutError"?"timeout":e.message));
-        if(e instanceof TypeError || e.name==="TimeoutError") break;   // rete/CORS: inutile riprovare con altro parametro
-      }
-    }
-  }
+  const errs=[];
   try{
     const pts=co.map(c=>({lat:c[0],lon:c[1]}));
-    const j=await getJson("https://valhalla1.openstreetmap.de/sources_to_targets",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({sources:pts,targets:pts,costing:"auto"})});
+    const q={sources:pts,targets:pts,costing:"auto",costing_options:VOPT};
+    const j=await getJson(VAL+"sources_to_targets?json="+encodeURIComponent(JSON.stringify(q)));
     const rows=j&&j.sources_to_targets;
     if(!Array.isArray(rows)) throw new Error("risposta non valida");
-    return rows.map(r=>r.map(x=>x&&x.distance!=null?x.distance*1000:null));
+    return {m:rows.map(r=>r.map(x=>x&&x.distance!=null?x.distance*1000:null)), src:"ZTL consentite"};
   }catch(e){ errs.push("Valhalla: "+(e.name==="TimeoutError"?"timeout":e.message)); }
+  const path=co.map(c=>c[1]+","+c[0]).join(";");
+  for(const R of ROUTERS){
+    try{
+      const j=await getJson(R.u+path+"?annotations=distance");
+      const mat=j&&(j.distances||j.durations);
+      if(j&&j.code==="Ok"&&Array.isArray(mat)) return {m:mat, src:"ZTL non considerate, "+R.n};
+      throw new Error((j&&(j.code||j.message))||"risposta non valida");
+    }catch(e){ errs.push(R.n+": "+(e.name==="TimeoutError"?"timeout":e.message)); }
+  }
   throw new Error(errs.join(" | "));
 }
 async function loadMatrix(force){
@@ -258,8 +268,8 @@ async function loadMatrix(force){
   const key=mxKey(); if(!force && mxOk()) return;
   mxState="loading"; mxFail=null; mxErr=""; paintMx();
   try{
-    const mat=await fetchMatrix([originInfo().c,...POINTS.map(p=>p.c)]);
-    MX={key,m:mat}; mxState="ok";
+    const r=await fetchMatrix([originInfo().c,...POINTS.map(p=>p.c)]);
+    MX={key,m:r.m,src:r.src}; mxState="ok";
   }catch(e){ mxState="err"; mxFail=key; mxErr=e.message||String(e); }
   if(mxState==="loading") mxState="idle";
   render();
@@ -332,6 +342,8 @@ function render(){
   if(mxState!=="loading" && !mxOk() && mxFail!==mxKey()) loadMatrix();
   const order = orderRemaining();
   paintMx();
+  $("mapWrap").hidden=!S.showMap; $("mapBtn").textContent=S.showMap?"Nascondi":"Mostra";
+  lastOrder=order; drawMap();
   const pos = {}; order.forEach((p,i)=>pos[p.id]=i+1);
   $("list").innerHTML = [...order, ...POINTS.filter(p=>isDone(p.id))].map(p=>{
     const d=isDone(p.id);
@@ -355,14 +367,89 @@ function render(){
   R._legs = legs;
 }
 
+/* ---------- Mappa ---------- */
+let map=null, layer=null, lastOrder=[], fitKey=null;
+const routeCache=new Map(), routeState=new Map();
+function decode6(str){
+  let i=0,lat=0,lon=0; const out=[];
+  while(i<str.length){
+    for(let k=0;k<2;k++){
+      let sh=0,r=0,b;
+      do{ b=str.charCodeAt(i++)-63; r|=(b&31)<<sh; sh+=5; }while(b>=32);
+      const d=(r&1)?~(r>>1):(r>>1);
+      if(k===0) lat+=d; else lon+=d;
+    }
+    out.push([lat/1e6,lon/1e6]);
+  }
+  return out;
+}
+function legCoords(order){
+  const out=[]; let cur=originInfo().c;
+  for(let i=0;i<order.length;i+=MAX_DEST){
+    const ch=order.slice(i,i+MAX_DEST); out.push([cur,...ch.map(p=>p.c)]); cur=ch[ch.length-1].c;
+  }
+  return out;
+}
+async function fetchRoute(key,pts){
+  routeState.set(key,"loading");
+  try{
+    const q={locations:pts.map(c=>({lat:c[0],lon:c[1]})),costing:"auto",costing_options:VOPT,directions_options:{units:"km"}};
+    const j=await getJson(VAL+"route?json="+encodeURIComponent(JSON.stringify(q)));
+    const shape=j.trip.legs.flatMap(l=>decode6(l.shape));
+    if(!shape.length) throw new Error("percorso vuoto");
+    routeCache.set(key,shape); routeState.set(key,"ok");
+  }catch(e){ routeState.set(key,"err:"+(e.message||e)); }
+  drawMap();
+}
+function drawMap(){
+  if(!S.showMap) return;
+  const msg=$("mapMsg");
+  if(!window.L){ msg.className="status err"; msg.textContent="Mappa non caricata: serve la connessione internet."; return; }
+  if(!map){
+    map=L.map("map").setView([45.4064,11.8768],12);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap"}).addTo(map);
+    layer=L.layerGroup().addTo(map);
+  }
+  map.invalidateSize(); layer.clearLayers();
+  const o=originInfo().c, bounds=[o], pos={}; lastOrder.forEach((p,i)=>pos[p.id]=i+1);
+  const icon=(t,c)=>L.divIcon({className:"",html:'<div class="mk '+c+'">'+t+"</div>",iconSize:[30,30],iconAnchor:[15,15]});
+  // linee: percorso su strada se disponibile, altrimenti linea retta tratteggiata
+  let status="ok", errTxt="";
+  legCoords(lastOrder).forEach((pts,i)=>{
+    const key=JSON.stringify(pts), col=i%2?"#ea580c":"#2563eb", shape=routeCache.get(key);
+    if(shape) L.polyline(shape,{color:col,weight:5,opacity:.85}).addTo(layer);
+    else{
+      L.polyline(pts,{color:col,weight:3,dashArray:"6 8"}).addTo(layer);
+      const st=routeState.get(key);
+      if(!st) fetchRoute(key,pts);
+      if(st&&st.startsWith("err")){ status="err"; errTxt=st.slice(4); } else status = status==="err"?"err":"load";
+    }
+  });
+  L.marker(o,{icon:icon("P","o")}).bindPopup("Partenza<br><small>"+esc(originInfo().label)+"</small>").addTo(layer);
+  POINTS.forEach(p=>{
+    const d=isDone(p.id); bounds.push(p.c);
+    L.marker(p.c,{icon:icon(d?"✓":pos[p.id],d?"d":"")}).bindPopup(
+      "<b>"+esc(p.n)+"</b><br><small>"+esc(p.a)+'</small><br><button class="btn" type="button" onclick="togglePt('+p.id+')">'+(d?"↩ Annulla “fatto”":"✓ Segna come fatto")+"</button>").addTo(layer);
+  });
+  if(fitKey!==mxKey()){ map.fitBounds(bounds,{padding:[24,24]}); fitKey=mxKey(); }
+  msg.className="status"+(status==="err"?" err":"");
+  msg.textContent = status==="ok" ? "Percorso disegnato sulle strade, ZTL consentite. La navigazione resta su Google Maps."
+    : status==="load" ? "Calcolo il percorso sulle strade… (linea tratteggiata provvisoria)"
+    : "Percorso stradale non disponibile ("+errTxt+"): linea tratteggiata retta.";
+}
+$("mapBtn").addEventListener("click", ()=>{ S.showMap=!S.showMap; save(); render(); });
+
 /* ---------- Eventi ---------- */
-$("list").addEventListener("change", e=>{
-  const id=+e.target.dataset.id; if(!id) return;
-  const on=e.target.checked;
+function setDone(id,on){
   if(on){ S.done=[...new Set([...S.done,id])]; S.times[id]=Date.now(); }
   else { S.done=S.done.filter(x=>x!==id); delete S.times[id]; }
   save(); render();
   if(on && POINTS.every(p=>isDone(p.id))) showSummary();
+}
+window.togglePt = id => { setDone(id,!isDone(id)); if(map) map.closePopup(); };
+$("list").addEventListener("change", e=>{
+  const id=+e.target.dataset.id; if(!id) return;
+  setDone(id,e.target.checked);
 });
 $("routes").addEventListener("click", async e=>{
   if(e.target.closest("[data-sum]")){ showSummary(); return; }
@@ -424,5 +511,3 @@ load(); applyTheme(); render();
 </script>
 </body>
 </html>
-<!-- Ideato da Gabriele Villani -->
-<!-- Ideato da Gabriele Villani -->
