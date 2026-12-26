@@ -57,9 +57,21 @@ ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .leg small{color:var(--mute);display:block}
 .empty{text-align:center;color:var(--ok);font-weight:700;padding:10px}
 #map{height:62vh;min-height:320px;border-radius:12px;margin-top:10px;position:relative;z-index:0;isolation:isolate}
-.car{font-size:28px;line-height:36px;text-align:center;filter:drop-shadow(0 1px 2px rgba(0,0,0,.6))}
+.lv{position:relative;width:64px;height:64px}
+.lv .car{position:absolute;inset:0;display:grid;place-items:center;font-size:28px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.6))}
+.lv .arr{position:absolute;inset:0;opacity:0;transition:transform .25s linear}
+.lv .arr i{position:absolute;left:50%;top:0;margin-left:-9px;width:0;height:0;border-left:9px solid transparent;border-right:9px solid transparent;border-bottom:16px solid #2563eb;filter:drop-shadow(0 1px 2px rgba(0,0,0,.6))}
+.mw{position:relative}
+.fab{position:absolute;right:12px;bottom:28px;z-index:5;width:56px;height:56px;border-radius:50%;border:1px solid var(--line);background:var(--card);box-shadow:0 2px 8px rgba(0,0,0,.4);font-size:26px;cursor:pointer}
+#mapWrap[hidden]{display:none!important}
+.mapfs{position:fixed;inset:0;z-index:15;margin:0;border-radius:0;border:0;display:flex;flex-direction:column;padding:calc(10px + env(safe-area-inset-top)) 10px calc(10px + env(safe-area-inset-bottom))}
+.mapfs #mapWrap{display:flex;flex-direction:column;flex:1;min-height:0}
+.mapfs .mw{flex:1;min-height:0}
+.mapfs #map{height:100%;min-height:0;margin-top:8px}
+.mapfs #mapBtn{display:none}
+.pb{display:grid;gap:6px;margin-top:6px}.pb .btn{margin-top:0}
 .mk{width:30px;height:30px;border-radius:50%;background:var(--acc);color:var(--acc-ink);display:grid;place-items:center;font-weight:700;font-size:.85rem;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.5)}
-.mk.d{background:var(--ok)}.mk.o{background:#111;color:#fff}
+.mk.d{background:#9aa3b2;color:#fff}.mk.o{background:#111;color:#fff}
 .leaflet-popup-content{color:#14213d;margin:10px 12px}.leaflet-popup-content .btn{min-height:44px;margin-top:8px;color:#14213d}
 .ov{position:fixed;inset:0;background:rgba(0,0,0,.55);display:grid;place-items:center;padding:14px;z-index:20}
 .ov[hidden]{display:none}
@@ -69,7 +81,7 @@ table{width:100%;border-collapse:collapse;font-size:.88rem}
 th,td{text-align:left;padding:8px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 th{color:var(--mute);position:sticky;top:0;background:var(--card)}
 td.t{white-space:nowrap;font-variant-numeric:tabular-nums}
-.toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translate(-50%,30px);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:99px;opacity:0;pointer-events:none;transition:.25s;font-weight:600;z-index:9;max-width:90vw}
+.toast{z-index:30;position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translate(-50%,30px);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:99px;opacity:0;pointer-events:none;transition:.25s;font-weight:600;z-index:9;max-width:90vw}
 .toast.on{opacity:1;transform:translate(-50%,0)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -111,8 +123,8 @@ td.t{white-space:nowrap;font-variant-numeric:tabular-nums}
   <div id="routes"></div>
 </section>
 
-<section class="card">
-  <div class="row"><h2 class="grow" style="margin:0;align-self:center">Mappa</h2><button class="btn sm" id="mapBtn" type="button">Mostra</button></div>
+<section class="card" id="mapCard">
+  <div class="row" style="flex-wrap:wrap"><h2 class="grow" style="margin:0;align-self:center">Mappa</h2><button class="btn sm" id="fsBtn" type="button">⛶ Schermo intero</button><button class="btn sm" id="mapBtn" type="button">Mostra</button></div>
   <div id="mapWrap" hidden>
     <div class="row" style="flex-wrap:wrap;margin-top:10px">
       <button class="btn sm" id="liveBtn" type="button">🚗 Posizione live</button>
@@ -120,7 +132,7 @@ td.t{white-space:nowrap;font-variant-numeric:tabular-nums}
       <button class="btn sm" id="startBtn" type="button" disabled>📍 Usa come partenza</button>
     </div>
     <div class="status" id="liveMsg"></div>
-    <div id="map"></div><div class="status" id="mapMsg"></div></div>
+    <div class="mw"><div id="map"></div><button class="fab" id="centerBtn" type="button" aria-label="Ricentra su di me">🎯</button></div><div class="status" id="mapMsg"></div></div>
 </section>
 
 <section>
@@ -446,8 +458,11 @@ function drawMap(){
   L.marker(o,{icon:icon("P","o")}).bindPopup("Partenza<br><small>"+esc(originInfo().label)+"</small>").addTo(layer);
   POINTS.forEach(p=>{
     const d=isDone(p.id); bounds.push(p.c);
-    L.marker(p.c,{icon:icon(d?"✓":pos[p.id],d?"d":"")}).bindPopup(
-      "<b>"+esc(p.n)+"</b><br><small>"+esc(p.a)+'</small><br><button class="btn" type="button" onclick="togglePt('+p.id+')">'+(d?"↩ Annulla “fatto”":"✓ Segna come fatto")+"</button>").addTo(layer);
+    const head="<b>"+esc(p.n)+"</b><br><small>"+esc(p.a)+"</small>";
+    const body = d
+      ? '<div class="pb"><div>Punto già tolto. Rimetterlo nel giro?</div><button class="btn" type="button" onclick="togglePt('+p.id+')">↩ Sì, rimettilo</button><button class="btn" type="button" onclick="closePop()">No</button></div>'
+      : '<div class="pb"><div>Vuoi toglierlo dal giro?</div><button class="btn" type="button" onclick="togglePt('+p.id+')">✓ Sì, toglilo</button><button class="btn" type="button" onclick="closePop()">No</button></div>';
+    L.marker(p.c,{icon:icon(d?"✓":pos[p.id],d?"d":""),opacity:d?.45:1}).bindPopup(head+body).addTo(layer);
   });
   if(fitKey!==mxKey()){ map.fitBounds(bounds,{padding:[24,24]}); fitKey=mxKey(); }
   msg.className="status"+(errTxt&&!load?" err":"");
@@ -465,9 +480,43 @@ function liveUI(){
   $("followBtn").textContent = live.follow ? "🎯 Segui: sì" : "🎯 Segui: no";
   $("followBtn").disabled = live.id===null; $("startBtn").disabled = !live.pos;
 }
+const hdg={gps:null,speed:0,comp:null};
+function setArrow(){
+  if(!live.mk) return;
+  const deg=(hdg.speed>1.5 && hdg.gps!=null) ? hdg.gps : hdg.comp;   // in movimento: direzione GPS, da fermo: bussola
+  const el=live.mk.getElement(), a=el&&el.querySelector(".arr"); if(!a) return;
+  if(deg==null){ a.style.opacity=0; } else { a.style.opacity=1; a.style.transform="rotate("+deg+"deg)"; }
+}
+function onOrient(e){
+  let h=null;
+  if(typeof e.webkitCompassHeading==="number") h=e.webkitCompassHeading;           // iPhone
+  else if(e.absolute && e.alpha!=null && e.beta!=null && e.gamma!=null){            // Android
+    const r=Math.PI/180, x=e.beta*r, y=e.gamma*r, z=e.alpha*r;
+    const cY=Math.cos(y), sY=Math.sin(y), sX=Math.sin(x), cZ=Math.cos(z), sZ=Math.sin(z);
+    const vx=-cZ*sY-sZ*sX*cY, vy=-sZ*sY+cZ*sX*cY;
+    h=Math.atan(vx/vy); if(vy<0) h+=Math.PI; else if(vx<0) h+=2*Math.PI; h*=180/Math.PI;
+  }
+  if(h==null||isNaN(h)) return;
+  hdg.comp=h; setArrow();
+}
+async function orientOn(){
+  try{
+    if(typeof DeviceOrientationEvent!=="undefined" && typeof DeviceOrientationEvent.requestPermission==="function"){
+      if(await DeviceOrientationEvent.requestPermission()!=="granted") return;
+    }
+    window.addEventListener("deviceorientationabsolute",onOrient,true);
+    window.addEventListener("deviceorientation",onOrient,true);
+  }catch(e){}
+}
+function orientOff(){
+  window.removeEventListener("deviceorientationabsolute",onOrient,true);
+  window.removeEventListener("deviceorientation",onOrient,true);
+  hdg.comp=null; hdg.gps=null; hdg.speed=0;
+}
 async function wakeOn(){ try{ if(navigator.wakeLock) live.wl=await navigator.wakeLock.request("screen"); }catch(e){} }
 function wakeOff(){ try{ if(live.wl) live.wl.release(); }catch(e){} live.wl=null; }
 function liveOn(){
+  orientOn();
   const msg=$("liveMsg");
   if(!window.isSecureContext||!navigator.geolocation){ msg.className="status err"; msg.textContent="Il GPS richiede una pagina https e un dispositivo con GPS."; return; }
   if(!S.showMap){ S.showMap=true; save(); render(); }
@@ -478,15 +527,16 @@ function liveOn(){
 }
 function liveOff(){
   if(live.id!==null) navigator.geolocation.clearWatch(live.id);
-  live.id=null; wakeOff();
+  live.id=null; wakeOff(); orientOff();
   if(map){ if(live.mk) map.removeLayer(live.mk); if(live.ci) map.removeLayer(live.ci); }
   live.mk=live.ci=null; live.pos=null; $("liveMsg").textContent=""; liveUI();
 }
 function onFix(p){
+  hdg.gps=(typeof p.coords.heading==="number"&&!isNaN(p.coords.heading))?p.coords.heading:null; hdg.speed=p.coords.speed||0;
   const ll=[p.coords.latitude,p.coords.longitude]; live.pos=ll;
   if(map && window.L){
     if(!live.mk){
-      live.mk=L.marker(ll,{icon:L.divIcon({className:"",html:'<div class="car">🚗</div>',iconSize:[36,36],iconAnchor:[18,18]}),zIndexOffset:1000}).addTo(map);
+      live.mk=L.marker(ll,{icon:L.divIcon({className:"",html:'<div class="lv"><div class="arr"><i></i></div><div class="car">🚗</div></div>',iconSize:[64,64],iconAnchor:[32,32]}),zIndexOffset:1000}).addTo(map);
       live.ci=L.circle(ll,{radius:p.coords.accuracy,weight:1,fillOpacity:.1}).addTo(map);
       if(live.follow) map.setView(ll,16);
     } else {
@@ -496,7 +546,7 @@ function onFix(p){
   }
   const v = p.coords.speed!=null && p.coords.speed>=0 ? Math.round(p.coords.speed*3.6)+" km/h · " : "";
   $("liveMsg").className="status"; $("liveMsg").textContent=v+"precisione ±"+Math.round(p.coords.accuracy)+" m";
-  liveUI();
+  setArrow(); liveUI();
 }
 function onErr(e){
   const m=$("liveMsg"); m.className="status err";
@@ -515,6 +565,22 @@ $("startBtn").addEventListener("click", ()=>{
 });
 document.addEventListener("visibilitychange", ()=>{ if(!document.hidden && live.id!==null) wakeOn(); });
 
+/* ---------- Schermo intero e ricentra ---------- */
+let fs=false;
+function setFs(on){
+  if(on && !S.showMap){ S.showMap=true; save(); render(); }
+  fs=on; $("mapCard").classList.toggle("mapfs",on); document.body.style.overflow=on?"hidden":"";
+  $("fsBtn").textContent=on?"✕ Chiudi":"⛶ Schermo intero";
+  if(map) setTimeout(()=>map.invalidateSize(),60);
+}
+$("fsBtn").addEventListener("click", ()=>setFs(!fs));
+document.addEventListener("keydown", e=>{ if(e.key==="Escape" && fs) setFs(false); });
+$("centerBtn").addEventListener("click", ()=>{
+  if(live.id===null){ liveOn(); return; }
+  live.follow=true; liveUI();
+  if(live.pos && map) map.setView(live.pos,Math.max(map.getZoom(),16));
+});
+
 /* ---------- Eventi ---------- */
 function setDone(id,on){
   if(live.pos && S.origin.type==="gps") S.gps={c:live.pos};   // riparte dalla posizione attuale
@@ -523,6 +589,7 @@ function setDone(id,on){
   save(); render();
   if(on && POINTS.every(p=>isDone(p.id))) showSummary();
 }
+window.closePop = () => { if(map) map.closePopup(); };
 window.togglePt = id => { setDone(id,!isDone(id)); if(map) map.closePopup(); };
 $("list").addEventListener("change", e=>{
   const id=+e.target.dataset.id; if(!id) return;
