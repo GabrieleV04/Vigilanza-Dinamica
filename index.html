@@ -269,7 +269,8 @@ const ROUTERS=[
   {n:"OSM-DE", u:"https://routing.openstreetmap.de/routed-car/table/v1/driving/"}
 ];
 const VAL = "https://valhalla1.openstreetmap.de/";
-const VOPT = {auto:{ignore_access:true}};     // ignora le restrizioni di accesso (ZTL consentite)
+// ZTL/divieti di accesso ignorati (ho l'autorizzazione); sensi unici, divieti di svolta e chiusure RISPETTATI (esplicito)
+const VOPT = {auto:{ignore_access:true, ignore_oneways:false, ignore_restrictions:false, ignore_closures:false}};
 async function fetchMatrix(co){
   const errs=[];
   try{
